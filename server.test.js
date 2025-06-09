@@ -113,5 +113,129 @@ describe('MCP Prolog Server API', () => {
             expect(listingResponse.statusCode).toBe(200);
             expect(listingResponse.body.listing).not.toContain('retract_me(please).');
         });
+    // End of Retract Operations describe block
     });
+
+    describe('Complex Clause Management', () => {
+        beforeEach(async () => {
+            // Declare predicates as dynamic for this suite
+            const dynamicDecls = [
+                ':- dynamic(multi_assert_fact/1).',
+                ':- dynamic(multi_retract_fact/1).',
+                ':- dynamic(re_assert_fact/1).'
+            ];
+            for (const decl of dynamicDecls) {
+                const declResponse = await request(app)
+                    .post(`/session/${sessionId}/prolog/assert`)
+                    .send({ clause: decl });
+                expect(declResponse.statusCode).toBe(200);
+                // Ensure the dynamic declaration itself was successful if the server provides such feedback
+                // For now, we rely on subsequent operations to implicitly test this.
+            }
+        });
+
+        test('should handle multiple assertions and list them correctly', async () => {
+            const factsToAssert = [
+                'multi_assert_fact(one).',
+                'multi_assert_fact(two).',
+                'multi_assert_fact(three).'
+            ];
+            for (const fact of factsToAssert) {
+                const assertResponse = await request(app)
+                    .post(`/session/${sessionId}/prolog/assert`)
+                    .send({ clause: fact });
+                expect(assertResponse.statusCode).toBe(200);
+                expect(assertResponse.body.success).toBe(true);
+            }
+
+            // Query for each individually (ground query)
+            let queryResponse = await request(app).post(`/session/${sessionId}/prolog/query`).send({ query: 'multi_assert_fact(one).' });
+            expect(queryResponse.body.answers).toEqual([{}]);
+            queryResponse = await request(app).post(`/session/${sessionId}/prolog/query`).send({ query: 'multi_assert_fact(two).' });
+            expect(queryResponse.body.answers).toEqual([{}]);
+            queryResponse = await request(app).post(`/session/${sessionId}/prolog/query`).send({ query: 'multi_assert_fact(three).' });
+            expect(queryResponse.body.answers).toEqual([{}]);
+
+            // Query with a variable
+            queryResponse = await request(app).post(`/session/${sessionId}/prolog/query`).send({ query: 'multi_assert_fact(X).' });
+            expect(queryResponse.body.success).toBe(true);
+            expect(queryResponse.body.answers).toHaveLength(3);
+            expect(queryResponse.body.answers).toEqual(expect.arrayContaining([
+                { X: 'one' },
+                { X: 'two' },
+                { X: 'three' }
+            ]));
+
+            // Check listing
+            const listingResponse = await request(app).get(`/session/${sessionId}/prolog/listing`);
+            expect(listingResponse.statusCode).toBe(200);
+            expect(listingResponse.body.success).toBe(true);
+            expect(listingResponse.body.listing).toContain('multi_assert_fact(one).');
+            expect(listingResponse.body.listing).toContain('multi_assert_fact(two).');
+            expect(listingResponse.body.listing).toContain('multi_assert_fact(three).');
+        });
+
+        test('should handle multiple retractions and list remaining correctly', async () => {
+            const factsToAssert = [
+                'multi_retract_fact(alpha).',
+                'multi_retract_fact(beta).',
+                'multi_retract_fact(gamma).'
+            ];
+            for (const fact of factsToAssert) {
+                await request(app).post(`/session/${sessionId}/prolog/assert`).send({ clause: fact });
+            }
+
+            // Retract alpha and gamma
+            let retractResponse = await request(app).post(`/session/${sessionId}/prolog/retract`).send({ clause: 'multi_retract_fact(alpha).' });
+            expect(retractResponse.statusCode).toBe(200);
+            expect(retractResponse.body.success).toBe(true);
+            retractResponse = await request(app).post(`/session/${sessionId}/prolog/retract`).send({ clause: 'multi_retract_fact(gamma).' });
+            expect(retractResponse.statusCode).toBe(200);
+            expect(retractResponse.body.success).toBe(true);
+
+            // Query for alpha (should be gone)
+            let queryResponse = await request(app).post(`/session/${sessionId}/prolog/query`).send({ query: 'multi_retract_fact(alpha).' });
+            expect(queryResponse.body.answers).toEqual([]);
+            // Query for beta (should be present)
+            queryResponse = await request(app).post(`/session/${sessionId}/prolog/query`).send({ query: 'multi_retract_fact(beta).' });
+            expect(queryResponse.body.answers).toEqual([{}]); // Ground query success
+            // Query for gamma (should be gone)
+            queryResponse = await request(app).post(`/session/${sessionId}/prolog/query`).send({ query: 'multi_retract_fact(gamma).' });
+            expect(queryResponse.body.answers).toEqual([]);
+
+            // Check listing
+            const listingResponse = await request(app).get(`/session/${sessionId}/prolog/listing`);
+            expect(listingResponse.statusCode).toBe(200);
+            expect(listingResponse.body.listing).not.toContain('multi_retract_fact(alpha).');
+            expect(listingResponse.body.listing).toContain('multi_retract_fact(beta).');
+            expect(listingResponse.body.listing).not.toContain('multi_retract_fact(gamma).');
+            // The dynamic declaration itself will be in the listing
+            // expect(listingResponse.body.listing).toMatch(/:-\s*dynamic\s*multi_retract_fact\/1\./); // Dynamic declarations might not appear in listing
+        });
+
+        test('should handle asserting, retracting, and re-asserting a fact', async () => {
+            const fact = 're_assert_fact(initial).';
+
+            // 1. Assert
+            await request(app).post(`/session/${sessionId}/prolog/assert`).send({ clause: fact });
+            let queryResponse = await request(app).post(`/session/${sessionId}/prolog/query`).send({ query: fact });
+            expect(queryResponse.body.answers).toEqual([{}]);
+
+            // 2. Retract
+            await request(app).post(`/session/${sessionId}/prolog/retract`).send({ clause: fact });
+            queryResponse = await request(app).post(`/session/${sessionId}/prolog/query`).send({ query: fact });
+            expect(queryResponse.body.answers).toEqual([]);
+
+            // 3. Re-assert
+            await request(app).post(`/session/${sessionId}/prolog/assert`).send({ clause: fact });
+            queryResponse = await request(app).post(`/session/${sessionId}/prolog/query`).send({ query: fact });
+            expect(queryResponse.body.answers).toEqual([{}]);
+
+            // Check listing
+            const listingResponse = await request(app).get(`/session/${sessionId}/prolog/listing`);
+            expect(listingResponse.statusCode).toBe(200);
+            expect(listingResponse.body.listing).toContain(fact);
+            // expect(listingResponse.body.listing).toMatch(/:-\s*dynamic\s*re_assert_fact\/1\./); // Dynamic declarations might not appear in listing
+        });
+    }); // End of Complex Clause Management describe block
 });

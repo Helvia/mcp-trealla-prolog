@@ -99,7 +99,7 @@ app.post('/session/:sessionId/prolog/query', async (req, res) => {
                     // Successful query, but rawAnswer.answer is an empty object {}.
                     // This means 'true' for a ground query, or 'no solutions' for a query with variables.
                     const originalQueryWithoutDot = query.trim().endsWith('.') ? query.trim().slice(0, -1) : query.trim();
-                    const probablyVariableQuery = /[A-Z_]/.test(originalQueryWithoutDot);
+                    const probablyVariableQuery = /[A-Z]/.test(originalQueryWithoutDot);
 
                     if (probablyVariableQuery) {
                         console.log(`Session ${sessionId}: Query successful with empty answer, but original query '${originalQueryWithoutDot}' looks like a variable query. Interpreting as NO (more) SOLUTIONS.`);
