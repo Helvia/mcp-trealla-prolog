@@ -6,7 +6,7 @@
   "type": "module",
   "scripts": {
     "start": "node server.js",
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "NODE_OPTIONS=--experimental-vm-modules jest"
   },
   "keywords": [
     "mcp",
@@ -16,8 +16,13 @@
   "author": "",
   "license": "ISC",
   "dependencies": {
+    "browser_wasi_shim_gaiden": "^0.3.6",
     "express": "^4.17.1",
     "trealla": "^0.27.1",
-    "browser_wasi_shim_gaiden": "^0.3.6"
+    "uuid": "^11.1.0"
+  },
+  "devDependencies": {
+    "jest": "^29.7.0",
+    "supertest": "^7.1.1"
   }
 }
