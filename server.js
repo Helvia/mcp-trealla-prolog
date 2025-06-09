@@ -8,13 +8,19 @@ const PORT = process.env.PORT || 3000;
 
 app.use(express.json()); // Middleware to parse JSON bodies
 
+// Default options for Trealla Prolog instances
+const options = {
+    libraryPath: "node_modules/trealla/lib", // Path for 'trealla' package
+    // quiet: true, // Optionally suppress Trealla's own stdout/stderr
+};
+
 const activeSessions = new Map(); // sessionId -> PrologInstance
 
 // Helper function to get or create a Prolog instance for a session
 async function getPrologInstance(sessionId) {
     if (!activeSessions.has(sessionId)) {
         try {
-            const newPlInstance = new Prolog();
+            const newPlInstance = new Prolog(options);
             activeSessions.set(sessionId, newPlInstance);
             console.log(`New session created and Prolog instance initialized for: ${sessionId}`);
             return newPlInstance;
@@ -31,24 +37,76 @@ async function getPrologInstance(sessionId) {
 // Endpoint to add a clause (assert)
 app.post('/session/:sessionId/prolog/assert', async (req, res) => {
     const { sessionId } = req.params;
-    const { clause } = req.body;
+    const { clause } = req.body; // Expect 'clause' which contains the clause to assert
 
     if (!clause) {
-        return res.status(400).json({ error: 'Clause is required' });
+        return res.status(400).json({ success: false, message: 'A Prolog clause to assert is required in the request body as { clause: "your_clause_here." }.' });
     }
 
     try {
         const plInstance = await getPrologInstance(sessionId);
-        const clauseToAssert = clause.trim().endsWith('.') ? clause.trim() : clause.trim() + '.';
-        await plInstance.consultText(clauseToAssert);
-        console.log(`Session ${sessionId}: Asserted: ${clauseToAssert}`);
-        res.json({ success: true, message: `Clause asserted: ${clauseToAssert}` });
-    } catch (error) {
-        console.error(`Session ${sessionId}: Error asserting clause:`, error);
-        if (error.message.startsWith('Failed to initialize Prolog session')) {
-            return res.status(503).json({ error: error.message }); // Service Unavailable if session init fails
+
+        const originalClauseForMessage = clause.trim(); // For user-facing messages
+        let clauseWithPeriod = clause.trim();
+        if (!clauseWithPeriod.endsWith('.')) {
+            clauseWithPeriod += '.';
         }
-        res.status(500).json({ error: 'Failed to assert clause', details: error.message });
+
+        let success = false;
+        let prologError = null;
+
+        if (clauseWithPeriod.startsWith(":-")) {
+            // Handle as a directive using consultText
+            console.log(`[Assert Debug] Directive detected: "${clauseWithPeriod}". Attempting consultText.`);
+            try {
+                // Assuming consultText is async and resolves on success or throws/rejects on error.
+                // The exact return/error behavior of consultText for the 'trealla' package is being probed here.
+                await plInstance.consultText(clauseWithPeriod);
+                success = true; // If consultText completes without error, assume success.
+                console.log(`[Assert Debug] consultText succeeded for directive: "${clauseWithPeriod}"`);
+            } catch (e) {
+                console.error(`Session ${sessionId}: Error during consultText for directive "${clauseWithPeriod}":`, e);
+                prologError = { message: `Failed to process directive via consultText: ${e.message}`, details: e.toString() };
+                if (e.message && typeof e.message === 'string' && e.message.toLowerCase().includes("is not a function")) {
+                    console.warn("[Assert Critical] plInstance.consultText does not exist. Directives cannot be processed this way.");
+                    // Let the error be reported as is, client will get 400.
+                }
+            }
+        } else {
+            // Handle as a fact/rule using assertz with query
+            let clauseTerm = clauseWithPeriod;
+            if (clauseTerm.endsWith('.')) {
+                clauseTerm = clauseTerm.slice(0, -1);
+            }
+            const queryStringForProlog = `assertz((${clauseTerm})).`;
+            console.log(`[Assert Debug] Fact/rule: "${clauseWithPeriod}", Query sent to Prolog: "${queryStringForProlog}"`);
+
+            for await (const answer of plInstance.query(queryStringForProlog)) {
+                if (answer.status === 'success') {
+                    success = true;
+                    break;
+                } else if (answer.status === 'error') {
+                    prologError = answer.error;
+                    console.error(`Session ${sessionId}: Prolog error during assert (query): ${JSON.stringify(prologError)} for query: ${queryStringForProlog}`);
+                    break;
+                } else if (answer.status === 'failure') {
+                    prologError = { message: `Assertion failed or was rejected by Prolog for: ${queryStringForProlog}` };
+                    console.warn(`Session ${sessionId}: Prolog assertion failure (query) for: ${queryStringForProlog}`);
+                    break;
+                }
+            }
+        }
+
+        if (success && !prologError) {
+            console.log(`Session ${sessionId}: Asserted: ${originalClauseForMessage}`);
+            res.json({ success: true, message: `Clause asserted: ${originalClauseForMessage}` });
+        } else {
+            const errorToSend = prologError || { message: 'Unknown error during assert.'};
+            res.status(400).json({ success: false, message: 'Prolog error during assert.', error: errorToSend });
+        }
+    } catch (error) {
+        console.error(`Session ${sessionId}: Server exception during assert: ${error} for original clause: ${clause.trim()}`);
+        res.status(500).json({ success: false, message: 'Server exception during assert.', error: error.toString(), details: error.message });
     }
 });
 
