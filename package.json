@@ -1,0 +1,23 @@
+{
+  "name": "mcp-prolog-server",
+  "version": "1.0.0",
+  "description": "MCP server for Prolog using trealla",
+  "main": "server.js",
+  "type": "module",
+  "scripts": {
+    "start": "node server.js",
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [
+    "mcp",
+    "prolog",
+    "trealla"
+  ],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "express": "^4.17.1",
+    "trealla": "^0.27.1",
+    "browser_wasi_shim_gaiden": "^0.3.6"
+  }
+}
