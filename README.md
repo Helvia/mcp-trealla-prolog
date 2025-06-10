@@ -134,20 +134,18 @@ The server exposes the following HTTP endpoints:
     }
     ```
     *   `clause`: A string representing a Prolog term (fact or rule head). The server will automatically add a trailing period if one is not present. Variables can be used if the intent is to retract the first matching instance.
--   **Success Response (if a clause was retracted):**
+-   **Success Response (200 OK, if a clause was retracted):**
     ```json
     {
         "success": true,
-        "message": "Clause retracted: likes(jane,apples).",
-        "retractedClause": "likes(jane,apples)"
+        "message": "Clause retracted: likes(jane,apples)"
     }
     ```
-    The `retractedClause` shows the actual clause that was removed.
--   **Success Response (if no matching clause was found):**
+-   **Not Found Response (404 Not Found, if no matching clause was found):**
     ```json
     {
         "success": false,
-        "message": "No matching clause found for retract: likes(jane,X)."
+        "message": "No matching clause found for retract: likes(jane,apples)"
     }
     ```
 -   **Error Response (e.g., 400 Bad Request):**
