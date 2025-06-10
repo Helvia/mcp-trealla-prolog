@@ -238,4 +238,70 @@ describe('MCP Prolog Server API', () => {
             // expect(listingResponse.body.listing).toMatch(/:-\s*dynamic\s*re_assert_fact\/1\./); // Dynamic declarations might not appear in listing
         });
     }); // End of Complex Clause Management describe block
+
+    describe('Multi-Session Isolation Tests', () => {
+        let sessionIdA;
+        let sessionIdB;
+
+        beforeEach(() => {
+            sessionIdA = uuidv4();
+            sessionIdB = uuidv4();
+            console.log(`Using Session ID A: ${sessionIdA} and Session ID B: ${sessionIdB} for multi-session test`);
+        });
+
+        test('should maintain separate knowledge bases for different sessions', async () => {
+            const factA = 'fact_for_a(unique_a).';
+            const factB = 'fact_for_b(unique_b).';
+            const predicateA = 'fact_for_a/1';
+            const predicateB = 'fact_for_b/1';
+
+            // Setup for Session A
+            console.log(`[Test Log] Setting up Session A (${sessionIdA})`);
+            console.log(`[Test Log] Declaring ${predicateA} dynamic for Session A`);
+            const dynDeclA = await request(app).post(`/session/${sessionIdA}/prolog/assert`).send({ clause: `:- dynamic(${predicateA}).` });
+            console.log(`[Test Log] Dynamic declaration for A status: ${dynDeclA.statusCode}, body: ${JSON.stringify(dynDeclA.body)}`);
+            expect(dynDeclA.statusCode).toBe(200); // Ensure dynamic declaration itself worked
+
+            console.log(`[Test Log] Asserting ${factA} into Session A`);
+            let assertResponseA = await request(app).post(`/session/${sessionIdA}/prolog/assert`).send({ clause: factA });
+            console.log(`[Test Log] Assert factA status: ${assertResponseA.statusCode}, body: ${JSON.stringify(assertResponseA.body)}`);
+            expect(assertResponseA.statusCode).toBe(200);
+            expect(assertResponseA.body.success).toBe(true);
+
+            // Setup for Session B
+            console.log(`[Test Log] Setting up Session B (${sessionIdB})`);
+            console.log(`[Test Log] Declaring ${predicateB} dynamic for Session B`);
+            const dynDeclB = await request(app).post(`/session/${sessionIdB}/prolog/assert`).send({ clause: `:- dynamic(${predicateB}).` });
+            console.log(`[Test Log] Dynamic declaration for B status: ${dynDeclB.statusCode}, body: ${JSON.stringify(dynDeclB.body)}`);
+            expect(dynDeclB.statusCode).toBe(200); // Ensure dynamic declaration itself worked
+            
+            console.log(`[Test Log] Asserting ${factB} into Session B`);
+            let assertResponseB = await request(app).post(`/session/${sessionIdB}/prolog/assert`).send({ clause: factB });
+            console.log(`[Test Log] Assert factB status: ${assertResponseB.statusCode}, body: ${JSON.stringify(assertResponseB.body)}`);
+            expect(assertResponseB.statusCode).toBe(200);
+            expect(assertResponseB.body.success).toBe(true);
+
+            // Verify sessionIdA
+            let queryAforA = await request(app).post(`/session/${sessionIdA}/prolog/query`).send({ query: factA });
+            expect(queryAforA.body.answers).toEqual([{}]);
+
+            let queryAforB = await request(app).post(`/session/${sessionIdA}/prolog/query`).send({ query: factB });
+            expect(queryAforB.body.answers).toEqual([]);
+            
+            let listingA = await request(app).get(`/session/${sessionIdA}/prolog/listing`);
+            expect(listingA.body.listing).toContain('fact_for_a(unique_a)');
+            expect(listingA.body.listing).not.toContain('fact_for_b(unique_b)');
+
+            // Verify sessionIdB
+            let queryBforB = await request(app).post(`/session/${sessionIdB}/prolog/query`).send({ query: factB });
+            expect(queryBforB.body.answers).toEqual([{}]);
+
+            let queryBforA = await request(app).post(`/session/${sessionIdB}/prolog/query`).send({ query: factA });
+            expect(queryBforA.body.answers).toEqual([]);
+
+            let listingB = await request(app).get(`/session/${sessionIdB}/prolog/listing`);
+            expect(listingB.body.listing).toContain('fact_for_b(unique_b)');
+            expect(listingB.body.listing).not.toContain('fact_for_a(unique_a)');
+        });
+    });
 });

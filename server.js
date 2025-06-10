@@ -57,13 +57,9 @@ app.post('/session/:sessionId/prolog/assert', async (req, res) => {
 
         if (clauseWithPeriod.startsWith(":-")) {
             // Handle as a directive using consultText
-            console.log(`[Assert Debug] Directive detected: "${clauseWithPeriod}". Attempting consultText.`);
             try {
-                // Assuming consultText is async and resolves on success or throws/rejects on error.
-                // The exact return/error behavior of consultText for the 'trealla' package is being probed here.
                 await plInstance.consultText(clauseWithPeriod);
                 success = true; // If consultText completes without error, assume success.
-                console.log(`[Assert Debug] consultText succeeded for directive: "${clauseWithPeriod}"`);
             } catch (e) {
                 console.error(`Session ${sessionId}: Error during consultText for directive "${clauseWithPeriod}":`, e);
                 prologError = { message: `Failed to process directive via consultText: ${e.message}`, details: e.toString() };
@@ -79,7 +75,6 @@ app.post('/session/:sessionId/prolog/assert', async (req, res) => {
                 clauseTerm = clauseTerm.slice(0, -1);
             }
             const queryStringForProlog = `assertz((${clauseTerm})).`;
-            console.log(`[Assert Debug] Fact/rule: "${clauseWithPeriod}", Query sent to Prolog: "${queryStringForProlog}"`);
 
             for await (const answer of plInstance.query(queryStringForProlog)) {
                 if (answer.status === 'success') {
@@ -268,16 +263,12 @@ app.post('/session/:sessionId/prolog/retract', async (req, res) => {
         if (clauseForProlog.endsWith('.')) {
             clauseForProlog = clauseForProlog.slice(0, -1);
         }
-        console.log(`[Retract Debug] Original clause from request: '${clause}', Processed clauseForProlog: '${clauseForProlog}'`);
         const prologQuery = `retract(${clauseForProlog}).`;
-        console.log(`[Retract Debug] Constructed Prolog Query for retract: ${prologQuery}`);
         let actualRetractQueryAnswer = null;
         for await (const retractAnswer of plInstance.query(prologQuery)) {
-            console.log(`[Retract Debug - Retract Query Iteration] retractAnswer:`, JSON.stringify(retractAnswer, null, 2));
             actualRetractQueryAnswer = retractAnswer; // Capture the first (and should be only) answer
             break; 
         }
-        console.log(`[Retract Debug - After Retract Query Loop] Last retractAnswer: ${JSON.stringify(actualRetractQueryAnswer, null, 2)}`);
 
         // Case 1: Retract query encountered a Prolog error
         if (actualRetractQueryAnswer && actualRetractQueryAnswer.status === "error") {
@@ -293,52 +284,42 @@ app.post('/session/:sessionId/prolog/retract', async (req, res) => {
         }
 
         // Case 3: Retract query indicated success.
-        // For a successful ground retract, trealla-js yields { status: "success", answer: {} }.
-        const retractQueryTrulySucceeded = actualRetractQueryAnswer && 
-                                           actualRetractQueryAnswer.status === "success" && 
-                                           typeof actualRetractQueryAnswer.answer === 'object' && 
-                                           Object.keys(actualRetractQueryAnswer.answer).length === 0;
+        // For a successful ground retract, trealla yields { status: "success", ... }.
+        // The 'answer' field might be an empty object {}, null, or undefined.
+        const retractQueryIndicatedSuccess = actualRetractQueryAnswer && 
+                                             actualRetractQueryAnswer.status === "success";
 
-        if (retractQueryTrulySucceeded) {
-            console.log(`Session ${sessionId}: Initial retract query for '${clauseForProlog}' truly succeeded (yielded {}).`);
-            // DIAGNOSTIC: Immediately query for the fact again to check visibility
+        if (retractQueryIndicatedSuccess) {
+            // Internal check to be absolutely sure the clause is gone.
             let stillExists = false;
-            let actualInternalCheckAnswer = null;
             try {
                 const checkQuery = `${clauseForProlog}.`; 
-                console.log(`[Retract Debug - Internal Check] Querying for: ${checkQuery}`);
                 for await (const internalCheckAnswer of plInstance.query(checkQuery)) {
-                    console.log(`[Retract Debug - Internal Check Iteration] internalCheckAnswer:`, JSON.stringify(internalCheckAnswer, null, 2));
-                    actualInternalCheckAnswer = internalCheckAnswer;
-                    if (internalCheckAnswer.status !== "failure") { // e.g. {} means it exists
+                    if (internalCheckAnswer.status === 'success') {
                         stillExists = true;
-                        break; 
                     }
+                    break; 
                 }
-                console.log(`[Retract Debug - After Internal Check Loop] stillExists: ${stillExists}, Last internalCheckAnswer: ${JSON.stringify(actualInternalCheckAnswer, null, 2)}`);
-                if (stillExists) {
-                    console.log(`[Retract Debug - Internal Check Result] Fact '${clauseForProlog}' FOUND after retract attempt.`);
-                } else {
-                    console.log(`[Retract Debug - Internal Check Result] Fact '${clauseForProlog}' NOT FOUND after retract attempt (good!).`);
-                }
-            } catch (e) {
-                console.error(`[Retract Debug - Internal Check] Error during internal check query for '${clauseForProlog}':`, e);
-                stillExists = true; 
-                console.log(`[Retract Debug - Internal Check Result] Error caused fallback, assuming fact '${clauseForProlog}' might still exist.`);
+            } catch (checkError) {
+                console.error(`Session ${sessionId}: Internal check for retract verification failed unexpectedly:`, checkError);
+                // If the check fails, we can't be sure, so report an error.
+                return res.status(500).json({ success: false, message: 'Internal server error during retract verification.' });
             }
 
             if (!stillExists) {
-                console.log(`Session ${sessionId}: Clause ${clauseForProlog} confirmed retracted by internal check.`);
-                res.json({ success: true, message: `Clause retracted: ${clauseForProlog}` });
+                // The clause is confirmed to be gone.
+                return res.json({ success: true, message: `Clause retracted: ${clauseForProlog}` });
             } else {
-                console.log(`Session ${sessionId}: Clause ${clauseForProlog} still exists after retract attempt (internal check).`);
-                res.json({ success: false, message: `Clause ${clauseForProlog} still present after retract operation (verified by internal check).` });
+                // This is an inconsistent state: retract reported success, but the clause is still there.
+                console.error(`Session ${sessionId}: Retract for '${clauseForProlog}' reported success, but internal check found it still exists.`);
+                return res.status(500).json({ success: false, message: `Retract for '${clauseForProlog}' reported success, but internal check found it still exists.` });
             }
         } else {
-            // This case should ideally be caught by 'status: failure' or 'status: error' above.
-            // If we reach here, the retract query yielded something unexpected.
-            console.warn(`Session ${sessionId}: Retract query for '${clauseForProlog}' yielded an unexpected result: ${JSON.stringify(actualRetractQueryAnswer, null, 2)}`);
-            res.status(500).json({ success: false, message: `Retract query for '${clauseForProlog}' yielded an unexpected result.` });
+            // This 'else' block now correctly handles cases where status wasn't "success"
+            // (e.g. "failure" or "error" if not caught by earlier explicit checks).
+            // Or if actualRetractQueryAnswer was null/undefined.
+            console.warn(`Session ${sessionId}: Retract query for '${clauseForProlog}' did not indicate success (status was not 'success', or no answer object). Actual answer: ${JSON.stringify(actualRetractQueryAnswer)}`);
+            return res.status(500).json({ success: false, message: `Retract query for '${clauseForProlog}' returned an unexpected status or result.` });
         }
     } catch (error) {
         console.error(`Session ${sessionId}: Error retracting clause:`, error);

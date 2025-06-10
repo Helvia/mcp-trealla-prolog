@@ -122,9 +122,12 @@ if __name__ == "__main__":
         assert_prolog_clause(prolog_clause2)
 
     # You can also assert multiple clauses as a single string
-    multiple_clauses = "mother(jane, mary). ancestor(X,Y) :- mother(X,Y). ancestor(X,Y) :- father(X,Y)."
-    print(f"\nAsserting multiple clauses directly: {multiple_clauses}")
-    assert_prolog_clause(multiple_clauses)
+    multi_clause_fact_string = "mother(jane, mary). ancestor(X,Y) :- mother(X,Y). ancestor(X,Y) :- father(X,Y)."
+    print(f"\nAsserting multiple clauses directly from string: {multi_clause_fact_string}")
+    individual_clauses = [c.strip() + "." for c in multi_clause_fact_string.split('.') if c.strip()]
+    for clause_to_assert in individual_clauses:
+        print(f"Asserting individual clause: {clause_to_assert}")
+        assert_prolog_clause(clause_to_assert)
 
     # 2. LLM (simulation) generates a question in natural language
     nl_question1 = "Who is the father of Mary?"
@@ -224,7 +227,7 @@ if __name__ == "__main__":
         if listing_data.get('success') and listing_data.get('listing'):
             print(f"Current Prolog KB Listing:\n{listing_data['listing']}")
         elif listing_data.get('success') and not listing_data.get('listing'):
-             print(f"Current Prolog KB Listing is empty (as expected if temporary_fact was the only one or successfully removed).")
+             print(f"Current Prolog KB Listing of user-defined predicates is empty.")
         else:
             print("Could not get listing or listing was empty after retracting.")
     except requests.exceptions.RequestException as e:
