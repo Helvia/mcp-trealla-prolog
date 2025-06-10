@@ -177,18 +177,27 @@ def get_instruction_from_gemini(user_message: str, session_id: str):
        - Each clause must end with a period (.).
        - Output format: {"action": "assert", "clauses": ["clause1.", "clause2.", ...]}
     
-    2. 'retract_all': When the user explicitly asks to clear or retract all clauses from the knowledge base.
+    2. 'retract': When the user wants to remove specific facts or rules from the Prolog knowledge base.
+       - The user's message should be converted into one or more valid Prolog clauses to be retracted.
+       - Each clause must end with a period (.).
+       - For example, if the user says "remove the fact that John likes Mary", you should generate: {"action": "retract", "clauses": ["likes(john, mary)."]}
+       - If the user says "remove all facts about John liking someone", you could generate: {"action": "retract", "clauses": ["likes(john, _)."]}
+       - If the user says "remove any rule where X is a parent of Y if Z", you could generate: {"action": "retract", "clauses": ["parent(X,Y) :- _."]} (Note: Be careful with retracting non-ground rules. The server supports retracting specific instances. If unsure, ask for clarification or retract a more specific version if possible.)
+       - Output format: {"action": "retract", "clauses": ["clause_to_remove1.", "clause_to_remove2.", ...]}
+
+    3. 'retract_all': When the user explicitly asks to clear or retract ALL clauses from the knowledge base.
+       - This is for a complete wipe. For specific removals, use the 'retract' action.
        - Output format: {"action": "retract_all"}
 
-    3. 'list_kb': When the user asks to see the current state of the knowledge base or list its contents.
+    4. 'list_kb': When the user asks to see the current state of the knowledge base or list its contents.
        - Output format: {"action": "list_kb"}
 
-    4. 'query': (Future - for now, try to interpret queries as assertions if ambiguous, or error if clearly a query you can't handle with assert)
+    5. 'query': (Currently, the client primarily supports assert, retract, list. For queries, you can identify it's a query, but the client might not fully execute complex queries yet. You can still format it as a query action.)
        When the user asks a question that should be answered by querying the Prolog KB.
        - Convert the natural language question into a Prolog query string (ending with a period).
        - Output format: {"action": "query", "query_string": "prolog_query(X)."}
 
-    5. 'error': If you cannot understand the user's request or cannot map it to one of the above actions.
+    6. 'error': If you cannot understand the user's request or cannot map it to one of the above actions.
        - Output format: {"action": "error", "message": "Your explanation here."}
 
     Examples of user messages and your expected JSON output:
@@ -198,6 +207,12 @@ def get_instruction_from_gemini(user_message: str, session_id: str):
     User: "All men are mortal. Socrates is a man."
     JSON: {"action": "assert", "clauses": ["mortal(X) :- man(X).", "man(socrates)."]}
 
+    User: "Remove the fact that John is the father of Mary."
+    JSON: {"action": "retract", "clauses": ["father(john, mary)."]}
+
+    User: "Delete everything about who John is the father of."
+    JSON: {"action": "retract", "clauses": ["father(john, _)."]}
+    
     User: "Clear everything."
     JSON: {"action": "retract_all"}
 
@@ -205,7 +220,7 @@ def get_instruction_from_gemini(user_message: str, session_id: str):
     JSON: {"action": "list_kb"}
 
     User: "Who is the father of Mary?"
-    JSON: {"action": "query", "query_string": "father(X, mary)."} (For now, you might return error or try to assert if it's a statement like 'Is John the father of Mary?')
+    JSON: {"action": "query", "query_string": "father(X, mary)."}
 
     User: "Purple elephants sing songs."
     JSON: {"action": "assert", "clauses": ["sings(elephant) :- color(elephant, purple), type(elephant, song)." ]} (This is just an example of a more complex assertion, actual Prolog might vary)
@@ -273,24 +288,16 @@ if __name__ == "__main__":
         gemini_action = get_instruction_from_gemini(user_input, SESSION_ID)
         action_type = gemini_action.get('action')
         
-        # Initialize action_data, specific handling for 'assert' and 'error'
-        action_data = None 
         if action_type == 'assert':
-            action_data = gemini_action.get('clauses') # Get 'clauses' for assert
-        elif action_type == 'error':
-            action_data = gemini_action.get('message') # Get 'message' for error
-        # For 'list_kb' and 'retract_all', action_data can remain None
-
-        print(f"[Client Debug] Gemini instruction: {action_type}, Processed Data: {action_data}")
-
-        if action_type == 'assert':
-            if action_data and isinstance(action_data, list): 
-                for clause in action_data: 
+            clauses = gemini_action.get('clauses')
+            print(f"[Client Debug] Gemini instruction: {action_type}, Clauses: {clauses}")
+            if clauses and isinstance(clauses, list):
+                for clause in clauses:
                     print(f"[Client Action] Asserting: {clause}")
                     assert_result = assert_prolog_clause(clause)
                     # The assert_prolog_clause function already prints the response
             else:
-                print(f"[Client Warning] Gemini returned 'assert' but no 'clauses' array or invalid data: {action_data}")
+                print(f"[Client Warning] Gemini returned 'assert' but no 'clauses' array or invalid data: {clauses}")
         
         elif action_type == 'retract_all':
             print(f"[Client Action] Attempting to retract all clauses for session {SESSION_ID}...")
@@ -318,11 +325,27 @@ if __name__ == "__main__":
             else:
                 print("[Client Error] Could not retrieve KB listing to perform retract all.")
         
+        elif action_type == 'retract':
+            clauses_to_retract = gemini_action.get('clauses')
+            print(f"[Client Debug] Gemini instruction: {action_type}, Clauses to retract: {clauses_to_retract}")
+            if clauses_to_retract and isinstance(clauses_to_retract, list):
+                for clause in clauses_to_retract:
+                    # As per memory a1d3bcc2-5fd9-40be-80ef-ba84eb9292ba, the server's /retract endpoint
+                    # expects the clause without a trailing period (e.g., 'father(john,mary)').
+                    clause_for_retraction = clause.rstrip('.') 
+                    print(f"[Client Action] Retracting: {clause_for_retraction}")
+                    retract_result = retract_prolog_clause(clause_for_retraction)
+                    # retract_prolog_clause function prints details
+            else:
+                print(f"[Client Warning] Gemini returned 'retract' but no 'clauses' array or invalid data: {clauses_to_retract}")
+        
         elif action_type == 'list_kb':
             list_prolog_kb(SESSION_ID)
 
         elif action_type == 'error':
-            print(f"[Client Info] Gemini error message: {action_data}")
+            error_message = gemini_action.get('message')
+            print(f"[Client Debug] Gemini instruction: {action_type}, Message: {error_message}")
+            print(f"[Client Info] Gemini error message: {error_message}")
         
         else:
             print(f"[Client Warning] Unknown action from Gemini: {action_type}")
