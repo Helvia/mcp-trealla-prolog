@@ -1,62 +1,33 @@
 import requests
 import json
 import uuid
+import os
+import google.generativeai as genai
+import textwrap
 
 # --- Session Configuration ---
 SESSION_ID = str(uuid.uuid4())
 print(f"Python client using Session ID: {SESSION_ID}")
 
-# import google.generativeai as genai # Uncomment if using actual Gemini API
-
 # --- Configuration ---
 PROLOG_SERVER_URL = "http://localhost:3000"
-# genai.configure(api_key="YOUR_GEMINI_API_KEY") # Uncomment and set your API key
 
-# --- Placeholder for LLM (Gemini) Interaction ---
-def llm_generate_prolog_clause(natural_language_fact: str) -> str:
-    """
-    Placeholder function: In a real scenario, this would use an LLM
-    to convert a natural language fact into a Prolog clause.
-    Example: "The cat sat on the mat." -> "sits_on(cat, mat)."
-    """
-    print(f"\n[LLM Simulation] Asked to generate Prolog clause for: '{natural_language_fact}'")
-    # This is a very simplistic example. Real conversion would be complex.
-    if "father of" in natural_language_fact.lower():
-        parts = natural_language_fact.lower().split("father of")
-        father = parts[0].strip().split()[0].replace(" ", "_") # Get the first word before 'father of'
-        child = parts[1].strip().replace(" ", "_")
-        clause = f"father({father}, {child})."
-        print(f"[LLM Simulation] Generated: {clause}")
-        return clause
-    elif "likes" in natural_language_fact.lower():
-        parts = natural_language_fact.lower().split("likes")
-        person = parts[0].strip().replace(" ", "_")
-        thing = parts[1].strip().replace(" ", "_")
-        clause = f"likes({person}, {thing})."
-        print(f"[LLM Simulation] Generated: {clause}")
-        return clause
-    print("[LLM Simulation] Could not generate a simple clause for this example.")
-    return "error(could_not_generate_from_nl)."
+# Configure Gemini API Key
+try:
+    GEMINI_API_KEY = os.environ["GEMINI_API_KEY"]
+    genai.configure(api_key=GEMINI_API_KEY)
+except KeyError:
+    print("Error: GEMINI_API_KEY environment variable not set.")
+    print("Please set it before running the script, e.g., export GEMINI_API_KEY='your_key_here'")
+    exit(1)
+except Exception as e:
+    print(f"Error configuring Gemini API: {e}")
+    exit(1)
 
-def llm_generate_prolog_query(natural_language_question: str) -> str:
-    """
-    Placeholder function: In a real scenario, this would use an LLM
-    to convert a natural language question into a Prolog query.
-    Example: "Who is the father of Mary?" -> "father(X, mary)."
-    """
-    print(f"\n[LLM Simulation] Asked to generate Prolog query for: '{natural_language_question}'")
-    if "who is the father of" in natural_language_question.lower():
-        child = natural_language_question.lower().split("who is the father of")[1].strip().replace(" ", "_").replace("?","")
-        query_str = f"father(X, {child})."
-        print(f"[LLM Simulation] Generated: {query_str}")
-        return query_str
-    elif "what does" in natural_language_question.lower() and "like" in natural_language_question.lower():
-        person = natural_language_question.lower().split("what does")[1].split("like")[0].strip().replace(" ", "_")
-        query_str = f"likes({person}, X)."
-        print(f"[LLM Simulation] Generated: {query_str}")
-        return query_str
-    print("[LLM Simulation] Could not generate a simple query for this example.")
-    return "error(could_not_generate_query_from_nl)."
+# Initialize Gemini Model
+# You might want to choose a specific model version if needed.
+# For text-based tasks, 'gemini-pro' is a common choice.
+gemini_model = genai.GenerativeModel('gemini-2.5-flash-preview-05-20')
 
 # --- Prolog Server Interaction Functions ---
 def assert_prolog_clause(clause: str):
@@ -106,131 +77,254 @@ def retract_prolog_clause(clause: str):
             print(f"Server response: {e.response.text}")
         return None
 
+def list_prolog_kb(session_id: str):
+    """Retrieves and prints the current knowledge base listing for the session."""
+    print(f"\n[Client Action] Attempting to list KB for session {session_id}")
+    endpoint = f"{PROLOG_SERVER_URL}/session/{session_id}/prolog/listing"
+    try:
+        response = requests.get(endpoint)
+        response.raise_for_status()
+        listing_data = response.json()
+        print(f"[Server Response] Listing data: {listing_data}")
+        if listing_data.get('success'):
+            current_listing = listing_data.get('listing', '')
+            if current_listing:
+                print(f"--- Current Prolog KB (Session: {session_id}) ---")
+                print(current_listing)
+                print("-------------------------------------------")
+            else:
+                print(f"--- Prolog KB is empty or contains no user-defined clauses (Session: {session_id}) ---")
+            return current_listing # Return the listing string for further processing
+        else:
+            print(f"[Server Error] Failed to get listing: {listing_data.get('message', 'Unknown error')}")
+            return None
+    except requests.exceptions.RequestException as e:
+        print(f"[Client Error] Error querying listing: {e}")
+        if e.response is not None:
+            print(f"[Server Response] Raw error: {e.response.text}")
+        return None
+
+# Placeholder for parsing listing - we will implement this later
+def parse_listing_for_retraction(listing_string: str) -> list:
+    """
+    Parses the raw listing string into a list of individual clauses
+    suitable for retraction. This is a simplified parser.
+    """
+    if not listing_string:
+        return []
+    
+    clauses = []
+    # A very basic attempt to split clauses. Prolog syntax can be complex.
+    # This handles simple facts and rules ending with a period.
+    # It might struggle with multi-line rules or comments within clauses.
+    potential_clauses = listing_string.strip().split('\n')
+    current_clause = ""
+    for line in potential_clauses:
+        line = line.strip()
+        if not line: # Skip empty lines that might result from split
+            continue
+        # Skip comments or other non-clause lines if possible (basic check)
+        if line.startswith('%') or line.startswith('/*') or line.startswith(':- system:'):
+            continue
+
+        current_clause += line + " " # Add space in case of multi-line clauses (basic handling)
+        if line.endswith('.'):
+            # Clause ended, add it to the list
+            # The server's retract endpoint expects the clause term itself, often without the trailing period.
+            # However, our server's retract logic is designed to handle the period correctly.
+            # For now, let's keep the period, as the server will normalize.
+            clauses.append(current_clause.strip())
+            current_clause = "" # Reset for next clause
+            
+    # If there's a leftover part of a clause (e.g. didn't end with a period but not empty)
+    # This is less likely with typical `listing.` output but good to be aware of.
+    # For now, we only take clauses that were clearly terminated by a period on their line.
+    # if current_clause.strip():
+    #     clauses.append(current_clause.strip()) # Or add a period: current_clause.strip() + "."
+
+    # Filter out any empty strings that might have resulted from processing
+    # Also filter out system predicates that might slip through
+    final_clauses = []
+    for c in clauses:
+        if c and not c.startswith(":- system:") and not c.startswith(":- initialization") and not c.startswith(":- thread_local") and not c.startswith(":- dynamic"):
+            # Further check: ensure it looks like a user-defined clause
+            # This is heuristic, e.g. avoid retracting 'true.' or 'fail.' if they appear
+            if c.lower() not in ["true.", "fail."]:
+                 final_clauses.append(c)
+    return final_clauses
+
+def get_instruction_from_gemini(user_message: str, session_id: str):
+    """
+    Simulates Gemini processing the user message and deciding actions.
+    Returns a dictionary like:
+    {'action': 'assert', 'data': ['clause1.', 'clause2.']}
+    {'action': 'retract_all', 'data': None}
+    {'action': 'query', 'data': 'query_string.'} # For future use
+    {'action': 'error', 'data': 'error message'}
+    """
+    print(f"\n[Gemini Client] Sending to Gemini: \"{user_message}\"")
+
+    # System prompt instructing Gemini
+    # This prompt needs careful crafting and iteration.
+    system_prompt = textwrap.dedent("""
+    You are an intelligent assistant that translates user messages into actions for an MCP Prolog server. 
+    Your goal is to help the user manage a Prolog knowledge base.
+    You must respond in JSON format only.
+
+    Available actions are:
+    1. 'assert': When the user wants to add facts or rules to the Prolog knowledge base.
+       - The user's message should be converted into one or more valid Prolog clauses.
+       - Each clause must end with a period (.).
+       - Output format: {"action": "assert", "clauses": ["clause1.", "clause2.", ...]}
+    
+    2. 'retract_all': When the user explicitly asks to clear or retract all clauses from the knowledge base.
+       - Output format: {"action": "retract_all"}
+
+    3. 'list_kb': When the user asks to see the current state of the knowledge base or list its contents.
+       - Output format: {"action": "list_kb"}
+
+    4. 'query': (Future - for now, try to interpret queries as assertions if ambiguous, or error if clearly a query you can't handle with assert)
+       When the user asks a question that should be answered by querying the Prolog KB.
+       - Convert the natural language question into a Prolog query string (ending with a period).
+       - Output format: {"action": "query", "query_string": "prolog_query(X)."}
+
+    5. 'error': If you cannot understand the user's request or cannot map it to one of the above actions.
+       - Output format: {"action": "error", "message": "Your explanation here."}
+
+    Examples of user messages and your expected JSON output:
+    User: "John is the father of Mary."
+    JSON: {"action": "assert", "clauses": ["father(john, mary)."]}
+
+    User: "All men are mortal. Socrates is a man."
+    JSON: {"action": "assert", "clauses": ["mortal(X) :- man(X).", "man(socrates)."]}
+
+    User: "Clear everything."
+    JSON: {"action": "retract_all"}
+
+    User: "Show me the KB."
+    JSON: {"action": "list_kb"}
+
+    User: "Who is the father of Mary?"
+    JSON: {"action": "query", "query_string": "father(X, mary)."} (For now, you might return error or try to assert if it's a statement like 'Is John the father of Mary?')
+
+    User: "Purple elephants sing songs."
+    JSON: {"action": "assert", "clauses": ["sings(elephant) :- color(elephant, purple), type(elephant, song)." ]} (This is just an example of a more complex assertion, actual Prolog might vary)
+
+    User: "What is the meaning of life?"
+    JSON: {"action": "error", "message": "I can only process requests related to managing a Prolog knowledge base."}
+
+    Important: Ensure all Prolog clauses you generate are syntactically correct and terminate with a period.
+    If the user's request is ambiguous for assertion, ask for clarification or return an error.
+    Do not add any text outside the JSON structure in your response.
+    """)
+
+    full_prompt = f"{system_prompt}\n\nUser message: {user_message}\nJSON response:"
+
+    try:
+        response = gemini_model.generate_content(full_prompt)
+        # It's good practice to check if the response has parts and text
+        if response.parts:
+            gemini_output_text = response.text.strip()
+            print(f"[Gemini Raw Response]:\n{gemini_output_text}")
+            
+            # Attempt to parse the JSON from Gemini's response
+            # Gemini might sometimes include markdown ```json ... ``` around the JSON.
+            if gemini_output_text.startswith("```json"):
+                gemini_output_text = gemini_output_text[7:] # Remove ```json
+            if gemini_output_text.endswith("```"):
+                gemini_output_text = gemini_output_text[:-3] # Remove ```
+            gemini_output_text = gemini_output_text.strip()
+
+            parsed_response = json.loads(gemini_output_text)
+            return parsed_response
+        else:
+            print("[Gemini Client] Error: Gemini response was empty or malformed.")
+            return {'action': 'error', 'data': 'Gemini response was empty.'}
+
+    except json.JSONDecodeError as e:
+        print(f"[Gemini Client] Error: Could not decode JSON from Gemini: {e}")
+        print(f"[Gemini Raw Output that failed parsing]:\n{gemini_output_text}")
+        return {'action': 'error', 'data': f'Failed to parse Gemini JSON response: {gemini_output_text}'}
+    except Exception as e:
+        print(f"[Gemini Client] Error during Gemini API call: {e}")
+        # Check for specific Gemini API errors if the SDK provides them
+        # For example, if hasattr(e, 'response') and e.response.prompt_feedback:
+        #     print(f"Prompt Feedback: {e.response.prompt_feedback}")
+        return {'action': 'error', 'data': f'Gemini API error: {str(e)}'}
+
 # --- Main Execution Example ---
 if __name__ == "__main__":
-    print("--- Minimal Python Client for Prolog Server ---")
+    print("--- Interactive MCP Prolog Client (with Gemini Simulation) ---")
+    print(f"Using Session ID: {SESSION_ID}")
+    print("Type 'retract all' to clear the knowledge base for this session.")
+    print("Type 'list kb' to show the current knowledge base for this session.")
+    print("Type 'quit' to exit.")
 
-    # 1. LLM (simulation) generates a fact in natural language
-    nl_fact1 = "John is the father of Mary"
-    prolog_clause1 = llm_generate_prolog_clause(nl_fact1)
-    if prolog_clause1 and not prolog_clause1.startswith("error"):
-        assert_prolog_clause(prolog_clause1)
+    while True:
+        user_input = input("\nYour message > ").strip()
 
-    nl_fact2 = "Jane likes apples"
-    prolog_clause2 = llm_generate_prolog_clause(nl_fact2)
-    if prolog_clause2 and not prolog_clause2.startswith("error"):
-        assert_prolog_clause(prolog_clause2)
+        if user_input.lower() == 'quit':
+            print("[Client] Exiting client.")
+            break
 
-    # You can also assert multiple clauses as a single string
-    multi_clause_fact_string = "mother(jane, mary). ancestor(X,Y) :- mother(X,Y). ancestor(X,Y) :- father(X,Y)."
-    print(f"\nAsserting multiple clauses directly from string: {multi_clause_fact_string}")
-    individual_clauses = [c.strip() + "." for c in multi_clause_fact_string.split('.') if c.strip()]
-    for clause_to_assert in individual_clauses:
-        print(f"Asserting individual clause: {clause_to_assert}")
-        assert_prolog_clause(clause_to_assert)
+        if not user_input:
+            continue
 
-    # 2. LLM (simulation) generates a question in natural language
-    nl_question1 = "Who is the father of Mary?"
-    prolog_query1 = llm_generate_prolog_query(nl_question1)
-    if prolog_query1 and not prolog_query1.startswith("error"):
-        answers1 = query_prolog(prolog_query1)
-        if answers1 is not None:
-            print(f"Answers to '{nl_question1}': {answers1}")
+        gemini_action = get_instruction_from_gemini(user_input, SESSION_ID)
+        action_type = gemini_action.get('action')
+        
+        # Initialize action_data, specific handling for 'assert' and 'error'
+        action_data = None 
+        if action_type == 'assert':
+            action_data = gemini_action.get('clauses') # Get 'clauses' for assert
+        elif action_type == 'error':
+            action_data = gemini_action.get('message') # Get 'message' for error
+        # For 'list_kb' and 'retract_all', action_data can remain None
 
-    nl_question2 = "What does Jane like?"
-    prolog_query2 = llm_generate_prolog_query(nl_question2)
-    if prolog_query2 and not prolog_query2.startswith("error"):
-        answers2 = query_prolog(prolog_query2)
-        if answers2 is not None:
-            print(f"Answers to '{nl_question2}': {answers2}")
+        print(f"[Client Debug] Gemini instruction: {action_type}, Processed Data: {action_data}")
 
-    # Example of a query that might have multiple answers or more complex structure
-    print("\nQuerying for ancestors of mary:")
-    ancestor_query = "ancestor(A, mary)."
-    ancestor_answers = query_prolog(ancestor_query)
-    if ancestor_answers is not None:
-        print(f"Ancestors of Mary: {ancestor_answers}")
+        if action_type == 'assert':
+            if action_data and isinstance(action_data, list): 
+                for clause in action_data: 
+                    print(f"[Client Action] Asserting: {clause}")
+                    assert_result = assert_prolog_clause(clause)
+                    # The assert_prolog_clause function already prints the response
+            else:
+                print(f"[Client Warning] Gemini returned 'assert' but no 'clauses' array or invalid data: {action_data}")
+        
+        elif action_type == 'retract_all':
+            print(f"[Client Action] Attempting to retract all clauses for session {SESSION_ID}...")
+            current_kb_listing_str = list_prolog_kb(SESSION_ID)
+            if current_kb_listing_str is not None: 
+                clauses_to_retract = parse_listing_for_retraction(current_kb_listing_str)
+                if not clauses_to_retract:
+                    print("[Client Info] Knowledge base is already empty or no retractable clauses found in listing.")
+                else:
+                    print(f"[Client Debug] Parsed clauses for retraction: {clauses_to_retract}")
+                    for i, clause_str in enumerate(clauses_to_retract):
+                        clause_for_retract_call = clause_str
+                        if clause_for_retract_call.endswith('.'):
+                           clause_for_retract_call = clause_for_retract_call[:-1]
 
-    # Get the listing of all clauses
-    print("\nQuerying for listing of all clauses:")
-    try:
-        response = requests.get(f"{PROLOG_SERVER_URL}/session/{SESSION_ID}/prolog/listing")
-        response.raise_for_status()
-        listing_data = response.json()
-        print(f"Listing response: {listing_data}")
-        if listing_data.get('success'):
-            if listing_data.get('listing'): 
-                print(f"Current Prolog KB Listing:\n{listing_data['listing']}")
-            elif listing_data.get('message'): 
-                 print(f"Server message: {listing_data['message']}")
-            else: 
-                 print("Current Prolog KB Listing: (empty or no user-defined clauses found)")
-        else: 
-            print(f"Server reported an issue with listing: {listing_data.get('message', 'Unknown error')}")
-    except requests.exceptions.RequestException as e:
-        print(f"Error querying listing: {e}")
-        if e.response is not None:
-            print(f"Server response: {e.response.text}")
+                        print(f"[Client Action] Retracting ({i+1}/{len(clauses_to_retract)}): {clause_for_retract_call}")
+                        retract_result = retract_prolog_clause(clause_for_retract_call)
+                        if retract_result and retract_result.get('success'):
+                            print(f"[Client Info] Successfully retracted: {clause_for_retract_call}")
+                        elif retract_result: 
+                            print(f"[Client Warning] Failed to retract {clause_for_retract_call}: {retract_result.get('message')}")
+                        else: 
+                            print(f"[Client Error] Error during retraction of {clause_for_retract_call}.")
+                    print("[Client Action] Finished attempt to retract all clauses.")
+            else:
+                print("[Client Error] Could not retrieve KB listing to perform retract all.")
+        
+        elif action_type == 'list_kb':
+            list_prolog_kb(SESSION_ID)
 
-        # 4. Test retract
-    print("\n--- Testing Retract ---")
-    # Assert a fact to be retracted
-    fact_to_retract = "temporary_fact(test_retract)."
-    print(f"Asserting for retraction test: {fact_to_retract}")
-    assert_prolog_clause(fact_to_retract)
-
-    # List to confirm it's there
-    print("\nListing after asserting temporary_fact:")
-    try:
-        response = requests.get(f"{PROLOG_SERVER_URL}/session/{SESSION_ID}/prolog/listing")
-        response.raise_for_status()
-        listing_data = response.json()
-        if listing_data.get('success') and listing_data.get('listing'):
-            print(f"Current Prolog KB Listing:\n{listing_data['listing']}")
+        elif action_type == 'error':
+            print(f"[Client Info] Gemini error message: {action_data}")
+        
         else:
-            print("Could not get listing or listing was empty after asserting temporary_fact.")
-    except requests.exceptions.RequestException as e:
-        print(f"Error querying listing: {e}")
-
-    # Retract the fact
-    print(f"\nRetracting: {fact_to_retract}")
-    retract_result = retract_prolog_clause(fact_to_retract)
-    if retract_result and retract_result.get('success'):
-        print(f"Server retract response: {retract_result.get('message')}")
-    else:
-        print(f"Failed to retract or no matching clause: {retract_result}")
-
-    # Query specifically for the retracted fact
-    # The fact_to_retract includes a period at the end, so strip it for the query
-    query_term_after_retract = fact_to_retract.rstrip('.') 
-    print(f"\nQuerying for '{query_term_after_retract}' after retract attempt:")
-    query_response_after_retract = query_prolog(query_term_after_retract)
-    print(f"Query response (in main block, after call): Type={type(query_response_after_retract)}, Value={query_response_after_retract}")
-    # query_prolog returns a dict like {'success': True, 'answers': [...]} or None
-    if query_response_after_retract and isinstance(query_response_after_retract, dict) and query_response_after_retract.get('success'):
-        answers = query_response_after_retract.get('answers')
-        if answers: # This will be true if answers is not empty, e.g., [{}] for a successful ground query
-            print(f"Query for '{query_term_after_retract}' SUCCEEDED, answers: {answers} (fact IS STILL PRESENT)")
-        else: # This means 'answers' list is empty
-            print(f"Query for '{query_term_after_retract}' SUCCEEDED but returned NO answers (fact IS GONE).")
-    elif query_response_after_retract and not query_response_after_retract.get('success'):
-        print(f"Query for '{query_term_after_retract}' FAILED server-side: {query_response_after_retract.get('message', 'No message')}")
-    else: # query_response_after_retract is None (exception in query_prolog)
-        print(f"Query for '{query_term_after_retract}' FAILED (client-side error or connection issue).")
-
-    # List again to confirm it's gone
-    print("\nListing after retracting temporary_fact and querying:")
-    try:
-        response = requests.get(f"{PROLOG_SERVER_URL}/session/{SESSION_ID}/prolog/listing")
-        response.raise_for_status()
-        listing_data = response.json()
-        if listing_data.get('success') and listing_data.get('listing'):
-            print(f"Current Prolog KB Listing:\n{listing_data['listing']}")
-        elif listing_data.get('success') and not listing_data.get('listing'):
-             print(f"Current Prolog KB Listing of user-defined predicates is empty.")
-        else:
-            print("Could not get listing or listing was empty after retracting.")
-    except requests.exceptions.RequestException as e:
-        print(f"Error querying listing: {e}")
+            print(f"[Client Warning] Unknown action from Gemini: {action_type}")
 
     print("\n--- Client script finished ---")
