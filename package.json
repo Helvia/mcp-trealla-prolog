@@ -1,5 +1,5 @@
 {
-  "name": "mcp-prolog-server",
+  "name": "mcp-trealla-prolog",
   "version": "1.0.0",
   "description": "An MCP server for interacting with a Prolog knowledge base using trealla-js.",
   "author": "Helvia.ai",
