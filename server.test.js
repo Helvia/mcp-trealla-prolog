@@ -1,3 +1,7 @@
+// Copyright (c) 2025 Helvia.ai
+// This software is licensed under the MIT License.
+// See the LICENSE file for details.
+
 // Basic tests for MCP Prolog Server
 import request from 'supertest';
 import { app, stopServer, startServerForTest } from './server.js'; // Assuming app is exported from server.js

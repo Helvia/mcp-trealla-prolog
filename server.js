@@ -1,3 +1,7 @@
+// Copyright (c) 2025 Helvia.ai
+// This software is licensed under the MIT License.
+// See the LICENSE file for details.
+
 // MCP Prolog Server with Session Management using trealla and Express
 import express from 'express';
 import { Prolog } from 'trealla';

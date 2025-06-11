@@ -1,3 +1,7 @@
+# Copyright (c) 2025 Helvia.ai
+# This software is licensed under the MIT License.
+# See the LICENSE file for details.
+
 import requests
 import json
 import uuid
