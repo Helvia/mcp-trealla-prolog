@@ -10,6 +10,10 @@ This project implements an MCP (Multi-Component Protocol) server that allows cli
 -   List all user-defined clauses currently in the database.
 -   Powered by `trealla`, a WASM-based Trealla Prolog interpreter.
 
+## License
+
+This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
+
 ## Project Structure
 
 -   `server.js`: The main Node.js Express server application.

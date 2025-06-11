@@ -1,7 +1,9 @@
 {
   "name": "mcp-prolog-server",
   "version": "1.0.0",
-  "description": "MCP server for Prolog using trealla",
+  "description": "An MCP server for interacting with a Prolog knowledge base using trealla-js.",
+  "author": "Helvia",
+  "license": "MIT",
   "main": "server.js",
   "type": "module",
   "scripts": {
@@ -13,8 +15,6 @@
     "prolog",
     "trealla"
   ],
-  "author": "",
-  "license": "ISC",
   "dependencies": {
     "browser_wasi_shim_gaiden": "^0.3.6",
     "express": "^4.17.1",
