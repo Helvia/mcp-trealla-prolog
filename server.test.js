@@ -59,6 +59,17 @@ describe('MCP Prolog Server API', () => {
         expect(response.body.listing).toContain('listing_fact_2(b).');
     });
 
+    test('POST /session/:sessionId/prolog/query - should return empty results for a non-existent fact', async () => {
+        const query = 'non_existent_fact(X).';
+        const response = await request(app)
+            .post(`/session/${sessionId}/prolog/query`)
+            .send({ query: query });
+        
+        expect(response.statusCode).toBe(200);
+        expect(response.body.success).toBe(true);
+        expect(response.body.answers).toEqual([]);
+    });
+
     describe('Retract Operations', () => {
         const retractTestFact = 'retract_me(please).';
 
@@ -238,6 +249,84 @@ describe('MCP Prolog Server API', () => {
             // expect(listingResponse.body.listing).toMatch(/:-\s*dynamic\s*re_assert_fact\/1\./); // Dynamic declarations might not appear in listing
         });
     }); // End of Complex Clause Management describe block
+
+    describe('Comprehensive Retraction Scenarios', () => {
+        beforeEach(async () => {
+            // Declare predicates as dynamic for this suite
+            const dynamicDecls = [
+                ':- dynamic(loves_mary_test/2).',
+                ':- dynamic(knows_mary_test/2).',
+                ':- dynamic(unrelated_fact/1).'
+            ];
+            for (const decl of dynamicDecls) {
+                const declResponse = await request(app)
+                    .post(`/session/${sessionId}/prolog/assert`)
+                    .send({ clause: decl });
+                expect(declResponse.statusCode).toBe(200);
+            }
+        });
+
+        test('should retract all clauses mentioning a specific name (e.g., mary) across predicates', async () => {
+            // 1. Assert facts involving 'mary' and some unrelated facts
+            const maryFacts = [
+                'loves_mary_test(john, mary).',
+                'loves_mary_test(mary, steve).',
+                'knows_mary_test(susan, mary).',
+                'knows_mary_test(mary, bob).'
+            ];
+            const otherFact = 'unrelated_fact(something_else).';
+
+            for (const fact of maryFacts) {
+                await request(app).post(`/session/${sessionId}/prolog/assert`).send({ clause: fact });
+            }
+            await request(app).post(`/session/${sessionId}/prolog/assert`).send({ clause: otherFact });
+
+            // Verify initial state
+            let listingResponse = await request(app).get(`/session/${sessionId}/prolog/listing`);
+            expect(listingResponse.body.listing).toContain('loves_mary_test(john,mary).');
+            expect(listingResponse.body.listing).toContain('loves_mary_test(mary,steve).');
+            expect(listingResponse.body.listing).toContain('knows_mary_test(susan,mary).');
+            expect(listingResponse.body.listing).toContain('knows_mary_test(mary,bob).');
+            expect(listingResponse.body.listing).toContain('unrelated_fact(something_else).');
+
+            // 2. Retract all clauses involving 'mary'
+            // These patterns simulate what Gemini might generate for "retract all about mary for loves_mary_test and knows_mary_test"
+            const retractions = [
+                'loves_mary_test(X, mary).', // Retracts loves_mary_test(john, mary)
+                'loves_mary_test(mary, Y).', // Retracts loves_mary_test(mary, steve)
+                'knows_mary_test(Z, mary).', // Retracts knows_mary_test(susan, mary)
+                'knows_mary_test(mary, W).'  // Retracts knows_mary_test(mary, bob)
+            ];
+
+            for (const clause of retractions) {
+                // Prolog's retract/1 with variables removes one matching instance at a time.
+                // So, we might need to call it multiple times if the same pattern matches multiple facts.
+                // For this test, each pattern is designed to match one of the asserted facts uniquely.
+                const retractResponse = await request(app)
+                    .post(`/session/${sessionId}/prolog/retract`)
+                    .send({ clause: clause });
+                expect(retractResponse.statusCode).toBe(200);
+                // Check for success or if it reports no matching clause (if a previous retract already got it)
+                expect(retractResponse.body.success || retractResponse.body.message.includes('No matching clause found')).toBeTruthy();
+            }
+
+            // 3. Verify 'mary' facts are gone, unrelated fact remains
+            listingResponse = await request(app).get(`/session/${sessionId}/prolog/listing`);
+            expect(listingResponse.body.listing).not.toContain('loves_mary_test(john,mary).');
+            expect(listingResponse.body.listing).not.toContain('loves_mary_test(mary,steve).');
+            expect(listingResponse.body.listing).not.toContain('knows_mary_test(susan,mary).');
+            expect(listingResponse.body.listing).not.toContain('knows_mary_test(mary,bob).');
+            expect(listingResponse.body.listing).toContain('unrelated_fact(something_else).');
+
+            // Also verify with queries
+            let queryResponse = await request(app).post(`/session/${sessionId}/prolog/query`).send({ query: 'loves_mary_test(A,B).' });
+            expect(queryResponse.body.answers).toEqual([]);
+            queryResponse = await request(app).post(`/session/${sessionId}/prolog/query`).send({ query: 'knows_mary_test(C,D).' });
+            expect(queryResponse.body.answers).toEqual([]);
+            queryResponse = await request(app).post(`/session/${sessionId}/prolog/query`).send({ query: 'unrelated_fact(E).' });
+            expect(queryResponse.body.answers).toEqual([{ E: 'something_else' }]);
+        });
+    }); // End of Comprehensive Retraction Scenarios describe block
 
     describe('Multi-Session Isolation Tests', () => {
         let sessionIdA;
