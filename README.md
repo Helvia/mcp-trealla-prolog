@@ -10,6 +10,10 @@ This project implements an MCP (Multi-Component Protocol) server that allows cli
 -   List all user-defined clauses currently in the database.
 -   Powered by `trealla`, a WASM-based Trealla Prolog interpreter.
 
+## License
+
+This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
+
 ## Project Structure
 
 -   `server.js`: The main Node.js Express server application.
@@ -33,7 +37,11 @@ This project implements an MCP (Multi-Component Protocol) server that allows cli
     ```bash
     python -m venv venv
     source venv/bin/activate  # On Windows use `venv\Scripts\activate`
-    pip install requests
+    pip install requests google-generativeai
+    ```
+    You will also need to set the `GEMINI_API_KEY` environment variable for the Python client to work:
+    ```bash
+    export GEMINI_API_KEY='your_actual_gemini_api_key'
     ```
 
 ## Running the Server
@@ -159,17 +167,30 @@ The server exposes the following HTTP endpoints:
 
 ## Running the Python Client
 
-A Python script `gemini_prolog_client.py` is provided to demonstrate interaction with the server.
+The `gemini_prolog_client.py` script provides an interactive command-line interface to communicate with the Prolog server using natural language. It leverages the Google Gemini API to translate your commands into Prolog actions (assert, retract, list, query).
 
-1.  Ensure the server is running.
-2.  Ensure you have installed the `requests` library (see Setup section).
-3.  Run the client:
+1.  **Ensure the MCP Prolog server is running** (see "Running the Server").
+2.  **Ensure Python dependencies are installed** (see "Setup" section), including `requests` and `google-generativeai`.
+3.  **Set your Gemini API Key:** The client requires the `GEMINI_API_KEY` environment variable to be set.
     ```bash
-    python gemini_prolog_client.py
+    export GEMINI_API_KEY='your_actual_gemini_api_key'
     ```
-    The client will perform a series of assert, query, and listing operations and print the results.
+    Replace `'your_actual_gemini_api_key'` with your valid key.
+4.  **Run the client:**
+    ```bash
+    python3 gemini_prolog_client.py
+    ```
+    You will be prompted with `Your message >`. You can then type natural language commands like:
+    -   "Assert father(john, mary) and mother(lisa, john)."
+    -   "List the knowledge base."
+    -   "Retract father(john, mary)."
+    -   "Retract all facts."
+    -   "Who is mary's father?" (Query functionality relies on Gemini's interpretation to form a Prolog query)
+    -   Type `quit` to exit the client.
+
+The client will print debug information showing Gemini's interpretation of your command and the server's responses.
 
 ## Development Notes
 
 -   The server uses `trealla` which runs Trealla Prolog in a WebAssembly environment.
--   The Python client includes placeholder "LLM simulation" functions to illustrate how natural language input might be converted into Prolog clauses/queries. These are very basic and would need significant enhancement for real-world use.
+-   The Python client (`gemini_prolog_client.py`) uses the Google Gemini API to interpret natural language commands and translate them into Prolog actions for the server. It demonstrates a more advanced integration than simple placeholder functions.
