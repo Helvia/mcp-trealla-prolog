@@ -308,61 +308,49 @@ app.post('/session/:sessionId/prolog/retract', async (req, res) => {
         // Use ((ClauseTerm)) to ensure it's treated as a single term by Prolog
         const prologRetractQuery = `retract((${clauseForProlog})).`;
         
-        let retractInitialStatus = null; // To store the status from the retract query
+        let retractInitialStatus = null;
         let prologErrorFromRetract = null;
 
         try {
+            // retract/1 will succeed if a matching clause is found and removed.
+            // It will fail if no matching clause is found.
+            // It will error for issues like permission errors (e.g., retracting static predicate).
             for await (const retractAnswer of plInstance.query(prologRetractQuery)) {
                 retractInitialStatus = retractAnswer.status;
                 if (retractAnswer.status === "error") {
                     prologErrorFromRetract = retractAnswer.error;
                 }
-                break; // retract(ground_term) should ideally yield one result or error
+                // We expect retract/1 to yield at most one result (success/failure) or an error.
+                break; 
             }
         } catch (queryError) {
-            // Catch errors if plInstance.query itself throws (e.g., Prolog instance issue)
-            console.error(`Session ${sessionId}: Error executing retract query for '${clauseForProlog}':`, queryError);
-            return res.status(500).json({ success: false, message: 'Server error during retract query execution.', error: queryError.toString() });
+            // This catches errors if plInstance.query itself throws (e.g., Prolog instance issue before query execution)
+            console.error(`Session ${sessionId}: Exception during retract query execution for '${clauseForProlog}':`, queryError);
+            return res.status(500).json({ success: false, message: 'Server exception during retract query execution.', error: queryError.toString() });
         }
 
         if (prologErrorFromRetract) {
-            const errorDetails = JSON.stringify(prologErrorFromRetract);
-            console.error(`Session ${sessionId}: Retract query for '${clauseForProlog}' resulted in a Prolog error: ${errorDetails}`);
-            return res.status(500).json({ success: false, message: `Prolog error during retract: ${errorDetails}`, error: prologErrorFromRetract }); // Typo fixed here
+            // An error occurred within Prolog during the retract attempt (e.g., permission error)
+            const errorDetails = prologErrorFromRetract.message || JSON.stringify(prologErrorFromRetract);
+            console.error(`Session ${sessionId}: Prolog error during retract of '${clauseForProlog}': ${errorDetails}`);
+            // Consider this a client-side error if it's a known Prolog issue like permissions.
+            // For simplicity, returning 400 for Prolog-level errors during retract.
+            return res.status(400).json({ success: false, message: `Prolog error during retract: ${errorDetails}`, error: prologErrorFromRetract });
         }
 
-        // Now, verify by trying to find the clause
-        console.log(`[DEBUG_RETRACT_V3_PRE_VERIFY] About to verify. retractInitialStatus: ${retractInitialStatus}, prologErrorFromRetract: ${JSON.stringify(prologErrorFromRetract)}`); // UNIQUE LOG
-        let stillExists = false;
-        try {
-            const checkQuery = `(${clauseForProlog}).`; // Query for the term directly
-            for await (const internalCheckAnswer of plInstance.query(checkQuery)) {
-                if (internalCheckAnswer.status === 'success') {
-                    stillExists = true;
-                }
-                break; // We only care if it exists at all
-            }
-        } catch (checkError) {
-            console.error(`Session ${sessionId}: Internal check for retract verification failed unexpectedly:`, checkError);
-            return res.status(500).json({ success: false, message: 'Internal server error during retract verification.' });
-        }
-
-        if (!stillExists) {
-            // Clause is gone, this is the desired outcome.
-            console.log(`Session ${sessionId}: Clause '${clauseForProlog}' successfully retracted (verified by check). Initial retract status from Prolog: ${retractInitialStatus}`);
+        if (retractInitialStatus === "success") {
+            // Prolog's retract/1 succeeded, meaning a matching clause was found and removed.
+            console.log(`Session ${sessionId}: Clause matching '${clauseForProlog}' successfully retracted. Prolog status: ${retractInitialStatus}`);
             return res.json({ success: true, message: `Clause retracted: ${clauseForProlog}` });
+        } else if (retractInitialStatus === "failure") {
+            // Prolog's retract/1 failed, meaning no clause matching the term was found.
+            console.log(`Session ${sessionId}: No clause found matching '${clauseForProlog}' for retract. Prolog status: ${retractInitialStatus}`);
+            // This is a valid outcome, not an error. Client should be informed that no match was found.
+            return res.json({ success: false, message: `No matching clause found to retract: ${clauseForProlog}` });
         } else {
-            // Clause still exists.
-            if (retractInitialStatus === "failure") {
-                 // Retract reported it couldn't find it, and it's still there. Consistent with not retracting.
-                console.log(`Session ${sessionId}: Retract query for '${clauseForProlog}' reported 'failure' (no match), and clause still exists. Clause not retracted.`);
-                return res.json({ success: false, message: `No matching clause found for retract: ${clauseForProlog} (or conditions not met)` });
-            } else {
-                // Retract didn't report error, didn't report failure, but clause is still there.
-                // This includes cases where retractInitialStatus was "success" (inconsistent) or null/other.
-                console.error(`Session ${sessionId}: Failed to retract '${clauseForProlog}'. Clause still exists. Initial retract status from Prolog: ${retractInitialStatus}`);
-                return res.status(500).json({ success: false, message: `Failed to retract clause '${clauseForProlog}'. It still exists. Initial retract status from Prolog: ${retractInitialStatus}.` });
-            }
+            // This case should ideally not be reached if Prolog's query execution is consistent (success, failure, or error).
+            console.warn(`Session ${sessionId}: Retract query for '${clauseForProlog}' completed with an unexpected status: ${retractInitialStatus}.`);
+            return res.status(500).json({ success: false, message: `Retract action for '${clauseForProlog}' completed with unexpected status: ${retractInitialStatus}.` });
         }
     } catch (error) {
         console.error(`Session ${sessionId}: Error retracting clause:`, error);

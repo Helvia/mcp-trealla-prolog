@@ -45,7 +45,7 @@ def assert_prolog_clause(clause: str):
             print(f"Server response: {e.response.text}")
         return None
 
-def query_prolog(query: str):
+def execute_prolog_query(query: str):
     """Sends a query to the Prolog server and returns the answers."""
     endpoint = f"{PROLOG_SERVER_URL}/session/{SESSION_ID}/prolog/query"
     payload = {"query": query}
@@ -53,7 +53,7 @@ def query_prolog(query: str):
         response = requests.post(endpoint, json=payload)
         response.raise_for_status()
         result = response.json()
-        print(f"Query response (inside query_prolog, before return): Type={type(result)}, Value={result}")
+        # print(f"Query response (inside execute_prolog_query, before return): Type={type(result)}, Value={result}") # Kept for debugging if needed
         return result
     except requests.exceptions.RequestException as e:
         print(f"Error querying '{query}': {e}")
@@ -183,6 +183,8 @@ def get_instruction_from_gemini(user_message: str, session_id: str):
        - For example, if the user says "remove the fact that John likes Mary", you should generate: {"action": "retract", "clauses": ["likes(john, mary)."]}
        - If the user says "remove all facts about John liking someone", you could generate: {"action": "retract", "clauses": ["likes(john, _)."]}
        - If the user says "remove any rule where X is a parent of Y if Z", you could generate: {"action": "retract", "clauses": ["parent(X,Y) :- _."]} (Note: Be careful with retracting non-ground rules. The server supports retracting specific instances. If unsure, ask for clarification or retract a more specific version if possible.)
+       - If the user says "retract all facts where someone likes steve", you should generate: {"action": "retract", "clauses": ["likes(X, steve)."]}
+       - If the user says "remove all 'knows' and 'parent_of' relationships for 'susan'", you should generate: {"action": "retract", "clauses": ["knows(X, susan).", "knows(susan, Y).", "parent_of(X, susan).", "parent_of(susan, Z)."]}
        - Output format: {"action": "retract", "clauses": ["clause_to_remove1.", "clause_to_remove2.", ...]}
 
     3. 'retract_all': When the user explicitly asks to clear or retract ALL clauses from the knowledge base.
@@ -346,6 +348,29 @@ if __name__ == "__main__":
             error_message = gemini_action.get('message')
             print(f"[Client Debug] Gemini instruction: {action_type}, Message: {error_message}")
             print(f"[Client Info] Gemini error message: {error_message}")
+        
+        elif action_type == 'query':
+            query_string = gemini_action.get('query_string')
+            print(f"[Client Debug] Gemini instruction: {action_type}, Query: {query_string}")
+            if query_string:
+                print(f"[Client Action] Executing query: {query_string}")
+                query_result = execute_prolog_query(query_string) # Use the renamed function
+                if query_result and query_result.get('success'):
+                    answers = query_result.get('answers', [])
+                    if not answers: # Handles empty list for no solutions
+                        print("[Client Info] Query successful, but no solutions found.")
+                    elif answers == [{}]: # Handles [{}] for successful ground queries
+                        print("[Client Info] Query successful (true).")
+                    else:
+                        print("[Client Info] Query solutions:")
+                        for ans_set in answers:
+                            print(f"  {ans_set}")
+                elif query_result: # Query failed but server gave a response
+                    print(f"[Client Warning] Query failed: {query_result.get('message', 'No specific message from server.')}")
+                else: # No response from server (network error, etc.)
+                    print("[Client Error] Failed to execute query due to communication error.")
+            else:
+                print(f"[Client Warning] Gemini returned 'query' but no 'query_string' or invalid data.")
         
         else:
             print(f"[Client Warning] Unknown action from Gemini: {action_type}")
