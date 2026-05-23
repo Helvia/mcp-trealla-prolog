@@ -17,7 +17,7 @@
   ],
   "dependencies": {
     "browser_wasi_shim_gaiden": "^0.3.6",
-    "express": "^4.17.1",
+    "express": "^4.22.2",
     "trealla": "^0.27.1",
     "uuid": "^11.1.0"
   },
